@@ -195,3 +195,19 @@ d:\Gemini\Android application development\
      implementation("com.google.code.gson:gson:2.10.1")
      ```
    - 保存后执行 `.\gradlew.bat build` 或在 Android Studio 中点击 **Sync Now**。
+
+---
+
+## 六、Git 版本控制与忽略规则
+
+项目已完成 Git 初始化，主分支为 `main`，并配置了标准安全的 [.gitignore](file:///d:/Gemini/Android%20application%20development/.gitignore)：
+- **自动忽略项**：编译产物（`build/`、`*.apk`）、本地配置（`local.properties`）、IDE 缓存（`.idea/`、`*.iml`）、敏感密钥（`*.jks`、`.env*`）。
+- **常用 Git 操作**：
+  ```powershell
+  git status                  # 查看改动状态
+  git diff                    # 查看未暂存的代码改动
+  git add .                   # 暂存代码
+  git commit -m "feat/fix: 提交说明" # 规范化提交
+  ```
+- **Android Studio 集成**：IDE 底部左侧已自动激活 **Git** 工具窗口，支持代码变更行颜色高亮（Gutter）、可视化 Diff 对比和一键 Commit / Rollback。
+
