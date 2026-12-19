@@ -24,5 +24,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MyAndroidApp"
+rootProject.name = "FurSMB"
 include(":app")

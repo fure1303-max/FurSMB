@@ -1,213 +1,86 @@
-# Android 应用开发项目与环境指南
+# FurSMB
 
-本项目为原生 Android 应用开发工程（采用 **Kotlin + Android Gradle Plugin + ViewBinding** 架构）。本文档记录了当前系统已配置好的 Android 开发工具链、环境变量、项目结构以及常用操作与调用命令，供开发者和后续 AI 对话直接查阅与调用。
+基于 **Kotlin + Jetpack Compose + Material 3** 的原生 Android SMB2/SMB3 客户端，面向局域网 NAS 与自建共享服务器，提供高性能文件传输、自动增量备份、轻量化微缩略图画廊与本地流式视频播放。
 
----
+![Version](https://img.shields.io/badge/version-v4.3.0-blue)
+![Android](https://img.shields.io/badge/Android-9.0%2B%20(API%2028%2B)-green)
+![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-purple)
+![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
-## 一、开发环境与工具链配置
+## 核心特性
 
-所有体积较大的工具与 SDK 均已遵循规范安装配置在 **D 盘**（空间充足）：
+- **高性能 SMB2/SMB3 传输引擎**
+  - 基于 `smbj` 实现 SMB2/SMB3 连接，自定义 `HighPerfSocketFactory` 启用 `TCP_NODELAY`、4 MB 读写缓冲区与 KeepAlive。
+  - 内置 `PipelinedTransferEngine`：支持 1 MB 分块、8 通道并发滑动窗口读写与临时文件原子重命名，降低网络 RTT 影响并避免中断损坏。
+- **自动增量备份与前台保活**
+  - 分类备份：图片、视频、音频、文档、安装包、压缩包。
+  - 通过 WorkManager (`AutoBackupScheduler`) 按周期调度（6/12/24h 等），支持仅 Wi-Fi / 允许任意网络（含 Tailscale）、仅充电、仅空闲等约束。
+  - 结合 `TransferForegroundService` (`foregroundServiceType="dataSync"`)、CPU `WakeLock` 与 Wi-Fi 锁保障后台持续传输。
+- **轻量化微缩略图与远程相册**
+  - 优先提取 JPEG/HEIC/RAW 文件头内嵌 EXIF 缩略图，按需采样并缩放至 ~160px、WebP 压缩。
+  - 单一磁盘 LRU 缓存池（`MicroThumbnailCache`），上限 120 MB、水位线回收至 100 MB，避免双重缓存膨胀。
+  - 支持按年/月时间线分组浏览（正确处理闰年与跨年边界）。
+- **本地流式媒体代理与播放**
+  - 内置 `NanoHTTPD` 本地代理服务（`127.0.0.1:8998`），为 ExoPlayer (Media3) 及外部播放器提供 HTTP 流与缩略图代理。
+  - 缩略图生成并发限流（Semaphore = 3），避免高并发下 SMB Socket 拥塞。
+- **局域网设备发现与安全配置**
+  - 并发扫描当前私网子网 445 端口，并通过 NetBIOS Name Service (UDP 137) 解析主机名。
+  - 支持连接配置、凭据加密存储（`EncryptedSharedPreferences`）及 Tailscale 地址识别（`100.x` / `*.ts.net`）。
 
-| 组件名称 | 版本 | 安装路径 / 位置 | 说明 |
-| :--- | :--- | :--- | :--- |
-| **JDK (Java)** | Microsoft OpenJDK 17.0.20.1 | `C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot` | Android 构建工具链基准 JDK |
-| **Android SDK Root** | API 34 (Android 14) | `D:\Android\sdk` | SDK 核心目录，包含 platforms、build-tools 等 |
-| **Android Build-Tools**| 34.0.0 | `D:\Android\sdk\build-tools\34.0.0` | aapt2、d8、zipalign、apksigner 等构建工具 |
-| **Platform-Tools** | 37.0.1 (ADB 1.0.41) | `D:\Android\sdk\platform-tools` | adb 调试工具、fastboot |
-| **Command-line Tools** | 12.0 (latest) | `D:\Android\sdk\cmdline-tools\latest\bin` | 官方命令行工具：`sdkmanager`、`avdmanager` |
-| **Gradle** | 8.7 | `D:\Android\gradle-8.7` | 独立 Gradle 构建系统 |
-| **Android Studio** | 2026.2 (官方 IDE) | `D:\Android\Android Studio\bin\studio64.exe` | 桌面快捷方式：`C:\Users\FuRE\Desktop\Android Studio.lnk` |
+## 项目结构
 
----
-
-## 二、环境变量与终端初始化
-
-### 1. 系统/用户环境变量（已持久化写入 Windows 注册表）
-- `JAVA_HOME` = `C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot`
-- `ANDROID_HOME` = `D:\Android\sdk`
-- `ANDROID_SDK_ROOT` = `D:\Android\sdk`
-- `PATH` 已包含：
-  - `%JAVA_HOME%\bin`
-  - `D:\Android\sdk\platform-tools`
-  - `D:\Android\sdk\cmdline-tools\latest\bin`
-  - `D:\Android\gradle-8.7\bin`
-
-### 2. 在新终端会话中快速激活环境（供脚本/AI 命令调用）
-在开启新命令行或在未重新加载系统环境变量的子进程中执行操作时，可直接运行以下命令预热环境变量：
-
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot"
-$env:ANDROID_HOME = "D:\Android\sdk"
-$env:ANDROID_SDK_ROOT = "D:\Android\sdk"
-$env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\cmdline-tools\latest\bin;D:\Android\gradle-8.7\bin;$env:Path"
-```
-
----
-
-## 三、项目结构与网络镜像优化
-
-### 1. 核心目录与文件索引
 ```text
-d:\Gemini\Android application development\
-├── local.properties                   # 指定 Android SDK 路径 (sdk.dir=D:\\Android\\sdk)
-├── gradle.properties                  # Gradle 内存配置 (-Xmx2048m) 与 AndroidX 设置
-├── settings.gradle.kts                # 仓库源配置（已配置阿里云镜像加速）
-├── build.gradle.kts                   # 根构建配置 (AGP 8.5.2 + Kotlin 1.9.24)
-├── gradlew / gradlew.bat              # Gradle Wrapper 启动脚本
-├── gradle/wrapper/
-│   ├── gradle-wrapper.jar
-│   └── gradle-wrapper.properties      # 配置使用腾讯镜像下载 Gradle 8.7
-└── app/                               # 主应用模块
-    ├── build.gradle.kts               # 应用模块依赖、minSdk(24)、targetSdk(34)、ViewBinding
-    └── src/main/
-        ├── AndroidManifest.xml        # 应用清单文件、组件声明、权限
-        ├── java/com/example/myandroidapp/
-        │   └── MainActivity.kt        # 主界面逻辑代码
-        └── res/                       # 资源目录 (layout, drawable, values, mipmap)
-            ├── layout/activity_main.xml
-            ├── drawable/ic_launcher.xml
-            └── values/strings.xml, colors.xml, themes.xml
+app/src/main/java/com/fur/fursmb/
+├── core/
+│   ├── backup/      # 增量备份引擎、本地媒体扫描与远端路径解析
+│   ├── download/    # 下载任务管理
+│   ├── service/     # 前台传输服务 (dataSync, WakeLock, WifiLock)
+│   ├── smb/         # SMB2/3 连接管理、局域网发现、HTTP 流媒体代理
+│   ├── thumbnail/   # EXIF 缩略图提取、WebP 压缩与 LRU 磁盘缓存
+│   ├── transfer/    # 1MB x 8 通道并发流水线传输引擎
+│   └── worker/      # WorkManager 自动备份调度
+├── data/
+│   ├── local/       # 本地备份数据库、缓存管理与加密偏好设置
+│   └── model/       # 数据模型
+└── ui/
+    ├── components/  # 播放器等通用组件
+    ├── navigation/  # 底部导航（相册备份 / 备份中心 / 文件管理 / 连接设置）
+    ├── screens/     # 各功能页面
+    └── theme/       # Material 3 主题
 ```
 
-### 2. 国内镜像源配置说明
-为了确保构建与依赖下载畅通无阻，已在配置中内嵌国内高速镜像：
-- **Gradle 分发包**：配置了腾讯云镜像 `https://mirrors.cloud.tencent.com/gradle/gradle-8.7-bin.zip`
-- **Maven 依赖库**：在 `settings.gradle.kts` 中配置了阿里云公共代理源：
-  - `https://maven.aliyun.com/repository/google`（加速 Google 官方库与 AndroidX）
-  - `https://maven.aliyun.com/repository/public`（加速 MavenCentral 与 JCenter）
-  - `https://maven.aliyun.com/repository/gradle-plugin`（加速 Gradle 插件）
+## 技术栈
 
----
+- **UI**: Jetpack Compose (BOM `2024.06.00`), Material 3, Navigation Compose
+- **SMB 协议**: [`com.hierynomus:smbj:0.14.0`](https://github.com/hierynomus/smbj)
+- **媒体与图片**: Media3 ExoPlayer `1.3.1`, Coil `2.6.0` (含 video)
+- **本地代理**: NanoHTTPD `2.3.1`
+- **后台任务**: WorkManager `2.9.0`
+- **安全存储**: AndroidX Security Crypto (`EncryptedSharedPreferences`)
+- **最低版本**: Android 9.0 (API 28) / 目标版本: Android 14 (API 34)
 
-## 四、常用命令与调用指南
+## 构建与测试
 
-### 1. 编译与打包 APK
+### 环境要求
 
-在项目根目录下执行以下命令：
+- JDK 17
+- Android SDK (API 34)
+- Gradle 8.7（已内置 Wrapper）
 
-- **构建 Debug 测试包**：
-  ```powershell
-  .\gradlew.bat assembleDebug
-  ```
-  产物生成路径：`app\build\outputs\apk\debug\app-debug.apk`
+### 常用命令
 
-- **构建 Release 正式包**：
-  ```powershell
-  .\gradlew.bat assembleRelease
-  ```
-  产物生成路径：`app\build\outputs\apk\release\app-release-unsigned.apk`
+```bash
+# 运行单元测试
+./gradlew testDebugUnitTest
 
-- **清理构建缓存**：
-  ```powershell
-  .\gradlew.bat clean
-  ```
+# 构建 Debug APK
+./gradlew assembleDebug
+```
 
-- **停止后台 Gradle Daemon 进程**（释放内存）：
-  ```powershell
-  .\gradlew.bat --stop
-  ```
+产物输出路径：`app/build/outputs/apk/debug/FurSMB-v4.3.0-<yyyyMMdd>-debug.apk`
 
----
+> **提示**：当前仓库未内置正式签名 keystore；Release 分发包默认提供可直接安装的 Debug 签名 APK。如需自行打包正式签名版，请在本地 `app/build.gradle.kts` 中通过环境变量或本地 `keystore.properties` 配置 `signingConfigs`（切勿提交任何密钥文件）。
 
-### 2. 设备连接与 ADB 调试
+## 许可协议
 
-- **查看已连接的设备/模拟器**：
-  ```powershell
-  adb devices
-  ```
-
-- **安装 APK 到连接的手机或模拟器**（`-r` 表示覆盖安装）：
-  ```powershell
-  adb install -r app\build\outputs\apk\debug\app-debug.apk
-  ```
-
-- **启动应用的主 Activity**：
-  ```powershell
-  adb shell am start -n com.example.myandroidapp/.MainActivity
-  ```
-
-- **卸载应用**：
-  ```powershell
-  adb uninstall com.example.myandroidapp
-  ```
-
-- **查看应用日志**（过滤标签或包名）：
-  ```powershell
-  adb logcat -s MainActivity
-  # 或查看崩溃日志
-  adb logcat *:E
-  ```
-
-- **无线无线调试配对/连接**（Android 11+）：
-  ```powershell
-  adb pair <IP>:<PORT>
-  adb connect <IP>:<PORT>
-  ```
-
----
-
-### 3. SDK 管理工具 (sdkmanager)
-
-- **查看已安装与可更新的 SDK 组件**：
-  ```powershell
-  sdkmanager.bat --list
-  ```
-
-- **安装新版本的 Android 编译平台或工具**（例如 Android 15 / API 35）：
-  ```powershell
-  sdkmanager.bat "platforms;android-35" "build-tools;35.0.0"
-  ```
-
-- **自动同意并签署所有 SDK 协议许可**：
-  ```powershell
-  ("y`n" * 10) | sdkmanager.bat --licenses
-  ```
-
----
-
-### 4. 启动 Android Studio
-
-- **从命令行唤起当前项目**：
-  ```powershell
-  Start-Process "D:\Android\Android Studio\bin\studio64.exe" "d:\Gemini\Android application development"
-  ```
-- **从桌面启动**：双击桌面的 `Android Studio` 快捷方式即可。
-
----
-
-## 五、后续开发最佳实践指南
-
-1. **添加页面 (Activity / Fragment)**：
-   - 在 `app/src/main/java/com/example/myandroidapp/` 下创建新的 Kotlin 文件。
-   - 在 `app/src/main/res/layout/` 下添加对应布局 XML。
-   - 如新增 Activity，务必在 `AndroidManifest.xml` 中使用 `<activity android:name=".NewActivity" />` 注册。
-
-2. **添加权限 (网络、定位、文件读写等)**：
-   - 在 `app/src/main/AndroidManifest.xml` 的 `<manifest>` 根节点下声明：
-     ```xml
-     <uses-permission android:name="android.permission.INTERNET" />
-     ```
-
-3. **引入第三方开源库**：
-   - 打开 `app/build.gradle.kts`，在 `dependencies { ... }` 闭包中追加依赖，例如：
-     ```kotlin
-     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-     implementation("com.google.code.gson:gson:2.10.1")
-     ```
-   - 保存后执行 `.\gradlew.bat build` 或在 Android Studio 中点击 **Sync Now**。
-
----
-
-## 六、Git 版本控制与忽略规则
-
-项目已完成 Git 初始化，主分支为 `main`，并配置了标准安全的 [.gitignore](file:///d:/Gemini/Android%20application%20development/.gitignore)：
-- **自动忽略项**：编译产物（`build/`、`*.apk`）、本地配置（`local.properties`）、IDE 缓存（`.idea/`、`*.iml`）、敏感密钥（`*.jks`、`.env*`）。
-- **常用 Git 操作**：
-  ```powershell
-  git status                  # 查看改动状态
-  git diff                    # 查看未暂存的代码改动
-  git add .                   # 暂存代码
-  git commit -m "feat/fix: 提交说明" # 规范化提交
-  ```
-- **Android Studio 集成**：IDE 底部左侧已自动激活 **Git** 工具窗口，支持代码变更行颜色高亮（Gutter）、可视化 Diff 对比和一键 Commit / Rollback。
-
+本项目基于 [MIT License](./LICENSE) 开源。
